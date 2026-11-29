@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tensorly - AI Projects and Services Marketplace</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="auth" class="auth">
+  <section class="auth-intro">
+    <h1>Tensorly</h1>
+    <p>Hire AI specialists for machine learning, vision, language and generative projects. Or find your next AI engagement.</p>
+    <ul>
+      <li>Clients post projects and compare proposals</li>
+      <li>Freelancers list skills, services and bids</li>
+      <li>Every payment, review and dispute tracked in one place</li>
+    </ul>
+  </section>
+  <section class="auth-card">
+    <div class="tabs"><button class="tab on" data-act="authTab" data-t="login">Sign in</button><button class="tab" data-act="authTab" data-t="register">Create account</button></div>
+    <form id="loginForm" data-form="login">
+      <label>Email<input name="email" type="email" required autocomplete="username"></label>
+      <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+      <button class="btn">Sign in</button>
+      <div class="demo">
+        <strong>Demo accounts</strong> (password <code>Password@123</code>)
+        <div><button type="button" class="chip" data-act="fill" data-e="client1@aifreelance.com">Client</button>
+        <button type="button" class="chip" data-act="fill" data-e="freelancer1@aifreelance.com">Freelancer</button>
+        <button type="button" class="chip" data-act="fill" data-e="admin@aifreelance.com">Admin</button>
+        <button type="button" class="chip" data-act="fill" data-e="manager@aifreelance.com">Manager</button></div>
+      </div>
+    </form>
+    <form id="registerForm" data-form="register" hidden>
+      <label>I am a<select name="role"><option>Freelancer</option><option>Client</option></select></label>
+      <label>Full name<input name="fullName" required></label>
+      <label>Organization (clients)<input name="organization"></label>
+      <label>Country<input name="country" required></label>
+      <label>Email<input name="email" type="email" required></label>
+      <label>Password (8+ characters)<input name="password" type="password" minlength="8" required></label>
+      <button class="btn">Create account</button>
+    </form>
+    <p id="authMsg" class="msg" role="alert"></p>
+  </section>
+</div>
+
+<div id="app" class="app" hidden>
+  <aside class="side">
+    <div class="brand">Tensorly</div>
+    <nav id="nav"></nav>
+    <div class="who"><div id="whoName"></div><small id="whoRole"></small><button class="link" data-act="logout">Sign out</button></div>
+  </aside>
+  <main id="main" tabindex="-1"></main>
+</div>
+<div id="toast" class="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
