@@ -1,0 +1,146 @@
+/* ============================================================================
+   File 3 of 3 : Programmability - UDFs, Views, Triggers, Stored Procedures
+   Run AFTER 01_schema.sql and 02_sample_data.sql
+   ============================================================================ */
+USE AIFreelanceDB;
+GO
+
+/* ============================ USER DEFINED FUNCTIONS ==================== */
+
+-- UDF 1: platform commission (default 10%) charged on a payment amount
+CREATE OR ALTER FUNCTION dbo.fn_PlatformFee (@Amount DECIMAL(12,2))
+RETURNS DECIMAL(12,2)
+AS
+BEGIN
+    RETURN CAST(ISNULL(@Amount, 0) * 0.10 AS DECIMAL(12,2));
+END;
+GO
+
+-- UDF 2: average rating a freelancer received from clients (NULL if none)
+CREATE OR ALTER FUNCTION dbo.fn_FreelancerRating (@FreelancerID INT)
+RETURNS DECIMAL(3,2)
+AS
+BEGIN
+    RETURN (SELECT CAST(AVG(CAST(r.Rating AS DECIMAL(4,2))) AS DECIMAL(3,2))
+            FROM Review r
+            JOIN Assignment a ON a.AssignmentID = r.AssignmentID
+            WHERE a.FreelancerID = @FreelancerID AND r.ReviewerRole = 'Client');
+END;
+GO
+
+-- UDF 3: average rating a client received from freelancers
+CREATE OR ALTER FUNCTION dbo.fn_ClientRating (@ClientID INT)
+RETURNS DECIMAL(3,2)
+AS
+BEGIN
+    RETURN (SELECT CAST(AVG(CAST(r.Rating AS DECIMAL(4,2))) AS DECIMAL(3,2))
+            FROM Review r
+            JOIN Assignment a ON a.AssignmentID = r.AssignmentID
+            JOIN Project p    ON p.ProjectID = a.ProjectID
+            WHERE p.ClientID = @ClientID AND r.ReviewerRole = 'Freelancer');
+END;
+GO
+
+-- UDF 4: amount still unpaid on an assignment (only Completed payments count)
+CREATE OR ALTER FUNCTION dbo.fn_OutstandingAmount (@AssignmentID INT)
+RETURNS DECIMAL(12,2)
+AS
+BEGIN
+    DECLARE @Agreed DECIMAL(12,2), @Paid DECIMAL(12,2);
+    SELECT @Agreed = AgreedAmount FROM Assignment WHERE AssignmentID = @AssignmentID;
+    SELECT @Paid = ISNULL(SUM(Amount), 0) FROM Payment WHERE AssignmentID = @AssignmentID AND Status = 'Completed';
+    RETURN ISNULL(@Agreed, 0) - @Paid;
+END;
+GO
+
+/* ================================== VIEWS =============================== */
+
+-- View 1: freelancer summary (skills, projects, earnings, rating)
+CREATE OR ALTER VIEW dbo.vw_FreelancerSummary AS
+SELECT f.FreelancerID, f.FullName, f.Country, f.HourlyRate, f.ExperienceYears,
+       (SELECT COUNT(*) FROM FreelancerSkill fs WHERE fs.FreelancerID = f.FreelancerID)                       AS SkillCount,
+       (SELECT COUNT(*) FROM Assignment a WHERE a.FreelancerID = f.FreelancerID)                              AS TotalProjects,
+       (SELECT COUNT(*) FROM Assignment a WHERE a.FreelancerID = f.FreelancerID AND a.Status = 'Completed')   AS CompletedProjects,
+       ISNULL((SELECT SUM(p.Amount - p.PlatformFee) FROM Payment p JOIN Assignment a ON a.AssignmentID = p.AssignmentID
+               WHERE a.FreelancerID = f.FreelancerID AND p.Status = 'Completed'), 0)                          AS NetEarnings,
+       dbo.fn_FreelancerRating(f.FreelancerID)                                                                AS AvgRating
+FROM Freelancer f;
+GO
+
+-- View 2: client summary (projects posted, spend, rating)
+CREATE OR ALTER VIEW dbo.vw_ClientSummary AS
+SELECT c.ClientID, c.OrganizationName, c.Country, c.Industry,
+       COUNT(p.ProjectID)                                         AS ProjectsPosted,
+       SUM(CASE WHEN p.Status = 'Open' THEN 1 ELSE 0 END)         AS OpenProjects,
+       SUM(CASE WHEN p.Status = 'Completed' THEN 1 ELSE 0 END)    AS CompletedProjects,
+       ISNULL(SUM(p.Budget), 0)                                   AS TotalBudget,
+       ISNULL((SELECT SUM(pay.Amount) FROM Payment pay JOIN Assignment a ON a.AssignmentID = pay.AssignmentID
+               JOIN Project pp ON pp.ProjectID = a.ProjectID
+               WHERE pp.ClientID = c.ClientID AND pay.Status = 'Completed'), 0) AS TotalPaid,
+       dbo.fn_ClientRating(c.ClientID)                            AS AvgRating
+FROM Client c LEFT JOIN Project p ON p.ClientID = c.ClientID
+GROUP BY c.ClientID, c.OrganizationName, c.Country, c.Industry;
+GO
+
+-- View 3: payment summary for every assignment
+CREATE OR ALTER VIEW dbo.vw_ProjectPaymentSummary AS
+SELECT a.AssignmentID, p.ProjectID, p.Title, c.OrganizationName AS Client, f.FullName AS Freelancer,
+       a.AgreedAmount,
+       ISNULL(SUM(CASE WHEN pay.Status = 'Completed' THEN pay.Amount END), 0)      AS AmountPaid,
+       dbo.fn_OutstandingAmount(a.AssignmentID)                                    AS Outstanding,
+       ISNULL(SUM(CASE WHEN pay.Status = 'Completed' THEN pay.PlatformFee END), 0) AS PlatformFees,
+       a.Status AS AssignmentStatus, p.Status AS ProjectStatus
+FROM Assignment a
+JOIN Project p    ON p.ProjectID = a.ProjectID
+JOIN Client c     ON c.ClientID = p.ClientID
+JOIN Freelancer f ON f.FreelancerID = a.FreelancerID
+LEFT JOIN Payment pay ON pay.AssignmentID = a.AssignmentID
+GROUP BY a.AssignmentID, p.ProjectID, p.Title, c.OrganizationName, f.FullName, a.AgreedAmount, a.Status, p.Status;
+GO
+
+-- View 4: AI service/category report (demand vs supply)
+CREATE OR ALTER VIEW dbo.vw_ServiceReport AS
+SELECT s.ServiceID, s.ServiceName, sc.CategoryName, s.BaseRate,
+       COUNT(fs.FreelancerID)  AS FreelancersOffering,
+       AVG(fs.Price)           AS AvgPrice,
+       (SELECT COUNT(*) FROM Project p WHERE p.CategoryID = s.CategoryID) AS ProjectsInCategory
+FROM AIService s
+JOIN SkillCategory sc ON sc.CategoryID = s.CategoryID
+LEFT JOIN FreelancerService fs ON fs.ServiceID = s.ServiceID
+GROUP BY s.ServiceID, s.ServiceName, sc.CategoryName, s.BaseRate, s.CategoryID;
+GO
+
+-- View 5: open projects with proposal counts and required skills
+CREATE OR ALTER VIEW dbo.vw_OpenProjects AS
+SELECT p.ProjectID, p.Title, p.Description, p.Budget, p.Deadline, p.PostedAt,
+       sc.CategoryName, c.OrganizationName AS Client,
+       (SELECT COUNT(*) FROM Proposal pr WHERE pr.ProjectID = p.ProjectID) AS ProposalCount,
+       (SELECT STRING_AGG(s.SkillName, ', ') FROM ProjectRequirement r JOIN AISkill s ON s.SkillID = r.SkillID
+        WHERE r.ProjectID = p.ProjectID) AS RequiredSkills
+FROM Project p
+JOIN SkillCategory sc ON sc.CategoryID = p.CategoryID
+JOIN Client c ON c.ClientID = p.ClientID
+WHERE p.Status = 'Open';
+GO
+
+/* ================================ TRIGGERS ============================== */
+
+-- Trigger 1: when a freelancer is assigned, move the project to 'In Progress',
+-- accept the chosen proposal and reject all other pending proposals.
+CREATE OR ALTER TRIGGER dbo.trg_Assignment_AfterInsert ON Assignment
+AFTER INSERT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    UPDATE p SET Status = 'In Progress'
+    FROM Project p JOIN inserted i ON i.ProjectID = p.ProjectID;
+
+    UPDATE pr SET Status = 'Accepted'
+    FROM Proposal pr JOIN inserted i ON i.ProposalID = pr.ProposalID;
+
+    UPDATE pr SET Status = 'Rejected'
+    FROM Proposal pr JOIN inserted i ON i.ProjectID = pr.ProjectID
+    WHERE pr.ProposalID <> i.ProposalID AND pr.Status = 'Pending';
+END;
+GO
+
