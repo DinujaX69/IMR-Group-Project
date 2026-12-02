@@ -243,3 +243,49 @@ BEGIN
     VALUES (@AssignmentID, @Amount, dbo.fn_PlatformFee(@Amount), @Method, 'Completed');
 END;
 GO
+-- SP 6: find freelancers matching a list of skills (comma separated SkillIDs)
+CREATE OR ALTER PROCEDURE dbo.sp_FindFreelancersBySkill @SkillIDs VARCHAR(200), @MinRating DECIMAL(3,2) = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @Needed INT = (SELECT COUNT(DISTINCT TRY_CAST(value AS INT)) FROM STRING_SPLIT(@SkillIDs, ',') WHERE TRY_CAST(value AS INT) IS NOT NULL);
+    SELECT f.FreelancerID, f.FullName, f.Country, f.HourlyRate, COUNT(*) AS MatchedSkills, @Needed AS SkillsRequested,
+           dbo.fn_FreelancerRating(f.FreelancerID) AS AvgRating,
+           STRING_AGG(s.SkillName + ' (' + fs.ProficiencyLevel + ')', ', ') AS MatchingSkills
+    FROM FreelancerSkill fs
+    JOIN Freelancer f ON f.FreelancerID = fs.FreelancerID
+    JOIN AISkill s ON s.SkillID = fs.SkillID
+    WHERE fs.SkillID IN (SELECT TRY_CAST(value AS INT) FROM STRING_SPLIT(@SkillIDs, ','))
+    GROUP BY f.FreelancerID, f.FullName, f.Country, f.HourlyRate
+    HAVING ISNULL(dbo.fn_FreelancerRating(f.FreelancerID), 0) >= @MinRating
+    ORDER BY COUNT(*) DESC, dbo.fn_FreelancerRating(f.FreelancerID) DESC;
+END;
+GO
+
+-- SP 7: monthly revenue report (gross volume, platform fees, payment count)
+CREATE OR ALTER PROCEDURE dbo.sp_RevenueReport @FromDate DATE = NULL, @ToDate DATE = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT FORMAT(PaymentDate, 'yyyy-MM') AS [Month], COUNT(*) AS Payments,
+           SUM(Amount) AS GrossVolume, SUM(PlatformFee) AS PlatformRevenue, SUM(Amount - PlatformFee) AS PaidToFreelancers
+    FROM Payment
+    WHERE Status = 'Completed'
+      AND (@FromDate IS NULL OR PaymentDate >= @FromDate) AND (@ToDate IS NULL OR PaymentDate < DATEADD(DAY, 1, @ToDate))
+    GROUP BY FORMAT(PaymentDate, 'yyyy-MM')
+    ORDER BY [Month];
+END;
+GO
+
+-- SP 8: detailed report for one freelancer (profile + project history)
+CREATE OR ALTER PROCEDURE dbo.sp_FreelancerReport @FreelancerID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT * FROM vw_FreelancerSummary WHERE FreelancerID = @FreelancerID;
+    SELECT p.Title, c.OrganizationName AS Client, a.AgreedAmount, a.Status, a.StartDate, a.EndDate,
+           dbo.fn_OutstandingAmount(a.AssignmentID) AS Outstanding
+    FROM Assignment a JOIN Project p ON p.ProjectID = a.ProjectID JOIN Client c ON c.ClientID = p.ClientID
+    WHERE a.FreelancerID = @FreelancerID ORDER BY a.StartDate DESC;
+END;
+GO
