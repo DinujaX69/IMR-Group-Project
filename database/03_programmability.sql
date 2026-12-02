@@ -198,3 +198,48 @@ BEGIN
     END CATCH;
 END;
 GO
+-- SP 3: freelancer submits a proposal (validates project is open, no duplicates)
+CREATE OR ALTER PROCEDURE dbo.sp_SubmitProposal
+    @ProjectID INT, @FreelancerID INT, @BidAmount DECIMAL(12,2), @DeliveryDays SMALLINT, @CoverLetter NVARCHAR(1000)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF NOT EXISTS (SELECT 1 FROM Project WHERE ProjectID = @ProjectID AND Status = 'Open')
+        THROW 50005, 'This project is not open for proposals.', 1;
+    IF EXISTS (SELECT 1 FROM Proposal WHERE ProjectID = @ProjectID AND FreelancerID = @FreelancerID)
+        THROW 50006, 'You have already submitted a proposal for this project.', 1;
+    INSERT INTO Proposal (ProjectID, FreelancerID, BidAmount, DeliveryDays, CoverLetter)
+    VALUES (@ProjectID, @FreelancerID, @BidAmount, @DeliveryDays, @CoverLetter);
+END;
+GO
+
+-- SP 4: client selects a freelancer. Creates the assignment; trigger updates statuses.
+CREATE OR ALTER PROCEDURE dbo.sp_AcceptProposal @ProposalID INT, @ClientID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @ProjectID INT, @FreelancerID INT, @Bid DECIMAL(12,2), @Days SMALLINT;
+    SELECT @ProjectID = pr.ProjectID, @FreelancerID = pr.FreelancerID, @Bid = pr.BidAmount, @Days = pr.DeliveryDays
+    FROM Proposal pr JOIN Project p ON p.ProjectID = pr.ProjectID
+    WHERE pr.ProposalID = @ProposalID AND p.ClientID = @ClientID AND p.Status = 'Open' AND pr.Status = 'Pending';
+    IF @ProjectID IS NULL THROW 50007, 'Proposal not found, not pending, or project is no longer open.', 1;
+    INSERT INTO Assignment (ProjectID, FreelancerID, ProposalID, AgreedAmount, StartDate)
+    VALUES (@ProjectID, @FreelancerID, @ProposalID, @Bid, CAST(SYSDATETIME() AS DATE));
+END;
+GO
+
+-- SP 5: client records a payment (fee computed by UDF; cannot exceed outstanding)
+CREATE OR ALTER PROCEDURE dbo.sp_RecordPayment
+    @AssignmentID INT, @ClientID INT, @Amount DECIMAL(12,2), @Method VARCHAR(15)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF NOT EXISTS (SELECT 1 FROM Assignment a JOIN Project p ON p.ProjectID = a.ProjectID
+                   WHERE a.AssignmentID = @AssignmentID AND p.ClientID = @ClientID AND a.Status = 'Active')
+        THROW 50008, 'Active assignment not found for this client.', 1;
+    IF @Amount <= 0 OR @Amount > dbo.fn_OutstandingAmount(@AssignmentID)
+        THROW 50009, 'Payment must be greater than zero and not exceed the outstanding amount.', 1;
+    INSERT INTO Payment (AssignmentID, Amount, PlatformFee, Method, Status)
+    VALUES (@AssignmentID, @Amount, dbo.fn_PlatformFee(@Amount), @Method, 'Completed');
+END;
+GO
