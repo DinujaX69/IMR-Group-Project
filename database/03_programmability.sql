@@ -143,6 +143,41 @@ BEGIN
     WHERE pr.ProposalID <> i.ProposalID AND pr.Status = 'Pending';
 END;
 GO
+
+-- Trigger 2: after a payment is recorded/updated, if completed payments cover the
+-- agreed amount, close the assignment and mark the project 'Completed'.
+CREATE OR ALTER TRIGGER dbo.trg_Payment_AfterWrite ON Payment
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    UPDATE a SET Status = 'Completed', EndDate = ISNULL(a.EndDate, CAST(SYSDATETIME() AS DATE))
+    FROM Assignment a
+    WHERE a.AssignmentID IN (SELECT AssignmentID FROM inserted)
+      AND a.Status = 'Active'
+      AND dbo.fn_OutstandingAmount(a.AssignmentID) <= 0;
+
+    UPDATE p SET Status = 'Completed'
+    FROM Project p JOIN Assignment a ON a.ProjectID = p.ProjectID
+    WHERE a.AssignmentID IN (SELECT AssignmentID FROM inserted)
+      AND a.Status = 'Completed' AND p.Status = 'In Progress';
+END;
+GO
+
+-- Trigger 3: reviews are only allowed once the assignment is Completed
+CREATE OR ALTER TRIGGER dbo.trg_Review_Validate ON Review
+AFTER INSERT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted i JOIN Assignment a ON a.AssignmentID = i.AssignmentID WHERE a.Status <> 'Completed')
+    BEGIN
+        ROLLBACK TRANSACTION;
+        THROW 50010, 'Reviews can only be added after the project is completed.', 1;
+    END;
+END;
+GO
+
 /* ============================ STORED PROCEDURES ========================= */
 
 -- SP 1: register a Client or Freelancer (user account + profile in one transaction)
@@ -198,6 +233,7 @@ BEGIN
     END CATCH;
 END;
 GO
+
 -- SP 3: freelancer submits a proposal (validates project is open, no duplicates)
 CREATE OR ALTER PROCEDURE dbo.sp_SubmitProposal
     @ProjectID INT, @FreelancerID INT, @BidAmount DECIMAL(12,2), @DeliveryDays SMALLINT, @CoverLetter NVARCHAR(1000)
@@ -243,6 +279,7 @@ BEGIN
     VALUES (@AssignmentID, @Amount, dbo.fn_PlatformFee(@Amount), @Method, 'Completed');
 END;
 GO
+
 -- SP 6: find freelancers matching a list of skills (comma separated SkillIDs)
 CREATE OR ALTER PROCEDURE dbo.sp_FindFreelancersBySkill @SkillIDs VARCHAR(200), @MinRating DECIMAL(3,2) = 0
 AS
