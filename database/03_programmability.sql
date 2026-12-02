@@ -143,4 +143,58 @@ BEGIN
     WHERE pr.ProposalID <> i.ProposalID AND pr.Status = 'Pending';
 END;
 GO
+/* ============================ STORED PROCEDURES ========================= */
 
+-- SP 1: register a Client or Freelancer (user account + profile in one transaction)
+CREATE OR ALTER PROCEDURE dbo.sp_RegisterUser
+    @Email NVARCHAR(150), @PasswordHash VARCHAR(300), @Role VARCHAR(12),
+    @FullName NVARCHAR(100), @Organization NVARCHAR(120) = NULL, @Country NVARCHAR(60),
+    @NewUserID INT OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF @Role NOT IN ('Client','Freelancer') THROW 50001, 'Only Client or Freelancer accounts can self-register.', 1;
+    IF EXISTS (SELECT 1 FROM Users WHERE Email = @Email) THROW 50002, 'This email is already registered.', 1;
+    BEGIN TRY
+        BEGIN TRANSACTION;
+        INSERT INTO Users (Email, PasswordHash, Role) VALUES (@Email, @PasswordHash, @Role);
+        SET @NewUserID = SCOPE_IDENTITY();
+        IF @Role = 'Freelancer'
+            INSERT INTO Freelancer (UserID, FullName, Country, HourlyRate) VALUES (@NewUserID, @FullName, @Country, 25);
+        ELSE
+            INSERT INTO Client (UserID, OrganizationName, ContactName, Country)
+            VALUES (@NewUserID, ISNULL(NULLIF(@Organization, ''), @FullName), @FullName, @Country);
+        COMMIT;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0 ROLLBACK;
+        THROW;
+    END CATCH;
+END;
+GO
+
+-- SP 2: post a project with its required skills (comma separated SkillIDs)
+CREATE OR ALTER PROCEDURE dbo.sp_PostProject
+    @ClientID INT, @CategoryID INT, @Title NVARCHAR(150), @Description NVARCHAR(1000),
+    @Budget DECIMAL(12,2), @Deadline DATE, @SkillIDs VARCHAR(200) = NULL, @NewProjectID INT OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF @Budget <= 0 THROW 50003, 'Budget must be greater than zero.', 1;
+    IF @Deadline <= CAST(SYSDATETIME() AS DATE) THROW 50004, 'Deadline must be in the future.', 1;
+    BEGIN TRY
+        BEGIN TRANSACTION;
+        INSERT INTO Project (ClientID, CategoryID, Title, Description, Budget, Deadline)
+        VALUES (@ClientID, @CategoryID, @Title, @Description, @Budget, @Deadline);
+        SET @NewProjectID = SCOPE_IDENTITY();
+        INSERT INTO ProjectRequirement (ProjectID, SkillID)
+        SELECT DISTINCT @NewProjectID, CAST(value AS INT)
+        FROM STRING_SPLIT(ISNULL(@SkillIDs, ''), ',') WHERE TRY_CAST(value AS INT) IS NOT NULL;
+        COMMIT;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0 ROLLBACK;
+        THROW;
+    END CATCH;
+END;
+GO
