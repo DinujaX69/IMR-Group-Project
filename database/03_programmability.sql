@@ -1,13 +1,10 @@
-/* ============================================================================
-   File 3 of 3 : Programmability - UDFs, Views, Triggers, Stored Procedures
-   Run AFTER 01_schema.sql and 02_sample_data.sql
-   ============================================================================ */
+-- Database programmability script (UDFs, Views, Triggers, Stored Procedures)
+-- Execute after schema and sample data scripts
+
 USE AIFreelanceDB;
 GO
 
-/* ============================ USER DEFINED FUNCTIONS ==================== */
-
--- UDF 1: platform commission (default 10%) charged on a payment amount
+-- Calculate 10% platform commission fee
 CREATE OR ALTER FUNCTION dbo.fn_PlatformFee (@Amount DECIMAL(12,2))
 RETURNS DECIMAL(12,2)
 AS
@@ -16,7 +13,7 @@ BEGIN
 END;
 GO
 
--- UDF 2: average rating a freelancer received from clients (NULL if none)
+-- Get average rating given by clients to a freelancer
 CREATE OR ALTER FUNCTION dbo.fn_FreelancerRating (@FreelancerID INT)
 RETURNS DECIMAL(3,2)
 AS
@@ -28,7 +25,7 @@ BEGIN
 END;
 GO
 
--- UDF 3: average rating a client received from freelancers
+-- Get average rating given by freelancers to a client
 CREATE OR ALTER FUNCTION dbo.fn_ClientRating (@ClientID INT)
 RETURNS DECIMAL(3,2)
 AS
@@ -41,7 +38,7 @@ BEGIN
 END;
 GO
 
--- UDF 4: amount still unpaid on an assignment (only Completed payments count)
+-- Remaining balance for an assignment (only counting completed payments)
 CREATE OR ALTER FUNCTION dbo.fn_OutstandingAmount (@AssignmentID INT)
 RETURNS DECIMAL(12,2)
 AS
@@ -53,9 +50,7 @@ BEGIN
 END;
 GO
 
-/* ================================== VIEWS =============================== */
-
--- View 1: freelancer summary (skills, projects, earnings, rating)
+-- Freelancer overview with total skills, completed work, net income, and rating
 CREATE OR ALTER VIEW dbo.vw_FreelancerSummary AS
 SELECT f.FreelancerID, f.FullName, f.Country, f.HourlyRate, f.ExperienceYears,
        (SELECT COUNT(*) FROM FreelancerSkill fs WHERE fs.FreelancerID = f.FreelancerID)                       AS SkillCount,
@@ -67,7 +62,7 @@ SELECT f.FreelancerID, f.FullName, f.Country, f.HourlyRate, f.ExperienceYears,
 FROM Freelancer f;
 GO
 
--- View 2: client summary (projects posted, spend, rating)
+-- Client overview with project counts and total spend
 CREATE OR ALTER VIEW dbo.vw_ClientSummary AS
 SELECT c.ClientID, c.OrganizationName, c.Country, c.Industry,
        COUNT(p.ProjectID)                                         AS ProjectsPosted,
@@ -82,7 +77,7 @@ FROM Client c LEFT JOIN Project p ON p.ClientID = c.ClientID
 GROUP BY c.ClientID, c.OrganizationName, c.Country, c.Industry;
 GO
 
--- View 3: payment summary for every assignment
+-- Payment breakdown per assignment
 CREATE OR ALTER VIEW dbo.vw_ProjectPaymentSummary AS
 SELECT a.AssignmentID, p.ProjectID, p.Title, c.OrganizationName AS Client, f.FullName AS Freelancer,
        a.AgreedAmount,
@@ -98,7 +93,7 @@ LEFT JOIN Payment pay ON pay.AssignmentID = a.AssignmentID
 GROUP BY a.AssignmentID, p.ProjectID, p.Title, c.OrganizationName, f.FullName, a.AgreedAmount, a.Status, p.Status;
 GO
 
--- View 4: AI service/category report (demand vs supply)
+-- Service demand vs freelancer supply by category
 CREATE OR ALTER VIEW dbo.vw_ServiceReport AS
 SELECT s.ServiceID, s.ServiceName, sc.CategoryName, s.BaseRate,
        COUNT(fs.FreelancerID)  AS FreelancersOffering,
@@ -110,7 +105,7 @@ LEFT JOIN FreelancerService fs ON fs.ServiceID = s.ServiceID
 GROUP BY s.ServiceID, s.ServiceName, sc.CategoryName, s.BaseRate, s.CategoryID;
 GO
 
--- View 5: open projects with proposal counts and required skills
+-- Active open projects along with proposal counts and comma-separated required skills
 CREATE OR ALTER VIEW dbo.vw_OpenProjects AS
 SELECT p.ProjectID, p.Title, p.Description, p.Budget, p.Deadline, p.PostedAt,
        sc.CategoryName, c.OrganizationName AS Client,
@@ -123,10 +118,7 @@ JOIN Client c ON c.ClientID = p.ClientID
 WHERE p.Status = 'Open';
 GO
 
-/* ================================ TRIGGERS ============================== */
-
--- Trigger 1: when a freelancer is assigned, move the project to 'In Progress',
--- accept the chosen proposal and reject all other pending proposals.
+-- Automatically update project and proposal statuses once an assignment is created
 CREATE OR ALTER TRIGGER dbo.trg_Assignment_AfterInsert ON Assignment
 AFTER INSERT
 AS
@@ -138,14 +130,14 @@ BEGIN
     UPDATE pr SET Status = 'Accepted'
     FROM Proposal pr JOIN inserted i ON i.ProposalID = pr.ProposalID;
 
+    -- reject all other pending proposals for the same project
     UPDATE pr SET Status = 'Rejected'
     FROM Proposal pr JOIN inserted i ON i.ProjectID = pr.ProjectID
     WHERE pr.ProposalID <> i.ProposalID AND pr.Status = 'Pending';
 END;
 GO
 
--- Trigger 2: after a payment is recorded/updated, if completed payments cover the
--- agreed amount, close the assignment and mark the project 'Completed'.
+-- Mark assignment and project as completed when full payment is settled
 CREATE OR ALTER TRIGGER dbo.trg_Payment_AfterWrite ON Payment
 AFTER INSERT, UPDATE
 AS
@@ -164,7 +156,7 @@ BEGIN
 END;
 GO
 
--- Trigger 3: reviews are only allowed once the assignment is Completed
+-- Block reviews if the assignment is not finished yet
 CREATE OR ALTER TRIGGER dbo.trg_Review_Validate ON Review
 AFTER INSERT
 AS
@@ -178,9 +170,7 @@ BEGIN
 END;
 GO
 
-/* ============================ STORED PROCEDURES ========================= */
-
--- SP 1: register a Client or Freelancer (user account + profile in one transaction)
+-- Register user and create corresponding Client or Freelancer profile
 CREATE OR ALTER PROCEDURE dbo.sp_RegisterUser
     @Email NVARCHAR(150), @PasswordHash VARCHAR(300), @Role VARCHAR(12),
     @FullName NVARCHAR(100), @Organization NVARCHAR(120) = NULL, @Country NVARCHAR(60),
@@ -208,7 +198,7 @@ BEGIN
 END;
 GO
 
--- SP 2: post a project with its required skills (comma separated SkillIDs)
+-- Create a new project and map its required skills from a comma-separated string
 CREATE OR ALTER PROCEDURE dbo.sp_PostProject
     @ClientID INT, @CategoryID INT, @Title NVARCHAR(150), @Description NVARCHAR(1000),
     @Budget DECIMAL(12,2), @Deadline DATE, @SkillIDs VARCHAR(200) = NULL, @NewProjectID INT OUTPUT
@@ -234,7 +224,7 @@ BEGIN
 END;
 GO
 
--- SP 3: freelancer submits a proposal (validates project is open, no duplicates)
+-- Submit a proposal (checks if project is open and prevents duplicate bids)
 CREATE OR ALTER PROCEDURE dbo.sp_SubmitProposal
     @ProjectID INT, @FreelancerID INT, @BidAmount DECIMAL(12,2), @DeliveryDays SMALLINT, @CoverLetter NVARCHAR(1000)
 AS
@@ -249,7 +239,7 @@ BEGIN
 END;
 GO
 
--- SP 4: client selects a freelancer. Creates the assignment; trigger updates statuses.
+-- Accept a proposal and assign the freelancer (status updates handled by trigger)
 CREATE OR ALTER PROCEDURE dbo.sp_AcceptProposal @ProposalID INT, @ClientID INT
 AS
 BEGIN
@@ -264,7 +254,7 @@ BEGIN
 END;
 GO
 
--- SP 5: client records a payment (fee computed by UDF; cannot exceed outstanding)
+-- Record a client payment and calculate platform fee
 CREATE OR ALTER PROCEDURE dbo.sp_RecordPayment
     @AssignmentID INT, @ClientID INT, @Amount DECIMAL(12,2), @Method VARCHAR(15)
 AS
@@ -280,7 +270,7 @@ BEGIN
 END;
 GO
 
--- SP 6: find freelancers matching a list of skills (comma separated SkillIDs)
+-- Search freelancers by skill IDs and minimum rating
 CREATE OR ALTER PROCEDURE dbo.sp_FindFreelancersBySkill @SkillIDs VARCHAR(200), @MinRating DECIMAL(3,2) = 0
 AS
 BEGIN
@@ -299,7 +289,7 @@ BEGIN
 END;
 GO
 
--- SP 7: monthly revenue report (gross volume, platform fees, payment count)
+-- Monthly platform revenue summary within an optional date range
 CREATE OR ALTER PROCEDURE dbo.sp_RevenueReport @FromDate DATE = NULL, @ToDate DATE = NULL
 AS
 BEGIN
@@ -314,7 +304,7 @@ BEGIN
 END;
 GO
 
--- SP 8: detailed report for one freelancer (profile + project history)
+-- Fetch freelancer summary profile and assignment history
 CREATE OR ALTER PROCEDURE dbo.sp_FreelancerReport @FreelancerID INT
 AS
 BEGIN
