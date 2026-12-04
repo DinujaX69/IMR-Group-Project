@@ -4,7 +4,7 @@
  * (constraints, triggers, UDFs, stored procedures); this layer handles auth + routing.
  */
 const express = require('express');
-const sql = require('mssql');
+const sql = require('mssql/msnodesqlv8');
 const crypto = require('crypto');
 const path = require('path');
 const config = require('./config');
@@ -30,7 +30,8 @@ async function exec(name, params = {}, out = {}) {
   return req.execute(name);
 }
 const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
-  console.error(e.message);
+  console.error('FULL ERROR DETAILS:');
+console.dir(e, { depth: 10 });
   res.status(400).json({ error: e.message });
 });
 

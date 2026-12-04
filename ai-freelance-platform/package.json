@@ -1,0 +1,17 @@
+{
+  "name": "ai-freelance-platform",
+  "version": "1.0.0",
+  "description": "AI Projects and Services Freelancing Platform (PUSL2019) - Node.js + SQL Server",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "msnodesqlv8": "^6.3.0",
+    "mssql": "^10.0.2"
+  },
+  "allowScripts": {
+    "msnodesqlv8@6.2.2": true
+  }
+}
